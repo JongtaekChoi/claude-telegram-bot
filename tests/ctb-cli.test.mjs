@@ -93,9 +93,9 @@ const run = (args, env = {}) => spawnSync(process.execPath, [join(ROOT, "ctb.mjs
 }
 {
   const helper = cutCtb("function codexSandboxArgs(cfg, forwardedArgs) {", "\nfunction dispatchInstruction");
-  const assembly = cutCtb("  const hasModelArg = forwardedArgs.some", "\n  // CTB_CHAT_ID:");
+  const assembly = cutCtb("  const hasModelArg = forwardedArgs.some", "\n  // 잡기 전에 이미 쌓인");
   const argsFor = new Function("cfg", "forwardedArgs", "sessionId", "provider",
-    `const room = {}; const st = {}; const sysArgs = []; ${helper} ${assembly} return finalArgs;`);
+    `const room = {}; const st = {}; const sysArgs = []; const inboxHookArgs = () => []; const configPath = "/c.json"; const primaryChatId = undefined; ${helper} ${assembly} return finalArgs;`);
   eq("new interactive session uses config", JSON.stringify(argsFor({codexSandbox: "read-only"}, [], null, "codex")), '["--sandbox","read-only"]');
   eq("resume uses config too", JSON.stringify(argsFor({codexSandbox: "danger-full-access"}, [], "session-id", "codex")), '["resume","--sandbox","danger-full-access","session-id"]');
   eq("resume preserves explicit policy", JSON.stringify(argsFor({codexSandbox: "danger-full-access"}, ["-s", "read-only"], "sid", "codex")), '["resume","sid","-s","read-only"]');

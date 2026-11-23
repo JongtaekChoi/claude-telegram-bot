@@ -545,6 +545,9 @@ const STR = {
     stopReset: "🛑 Task stopped and session rolled back to before the task.",
     stopNoop: "No task is running.",
     localBusy: "💻 A local `ctb` session has this room open. Send a message when it's done, or end it here — other rooms are unaffected.",
+    localStashed:
+      "📥 A local `ctb` session is working in this room, so I kept your message — the session gets it on its next turn. " +
+      "If it ends without reading it, I'll pick it up and answer here. Other rooms are unaffected.",
     localKillBtn: "💻 End local session",
     localActive: (pid, mins, where) =>
       `💻 A local \`ctb\` session is running${where ? ` on **${where}**` : ""} ` +
@@ -648,7 +651,7 @@ const STR = {
       `⏰ Skipped "${label}" — another scheduled task was still running. It will run at its next scheduled time.`,
     scheduledSkippedLocal: (label, pid, mins, where) =>
       `⏰ Skipped "${label}" — a local \`ctb\` session is open (pid ${pid}, ${mins}m${where ? `, ${where}` : ""}). ` +
-      `Scheduled tasks don't run while one is open — end it to unblock the next run.`,
+      `Scheduled tasks don't run while one is open — it runs once as soon as the session ends.`,
     extractFail: "Extraction failed",
     extractNoUnderstand: "Couldn't understand the schedule. Try rephrasing.",
     extractBadCron: (cron) => `Couldn't parse cron: ${cron}`,
@@ -833,6 +836,9 @@ const STR = {
     stopReset: "🛑 작업을 중단하고 세션을 작업 이전으로 되돌렸습니다.",
     stopNoop: "실행 중인 작업이 없습니다.",
     localBusy: "💻 이 방을 로컬 `ctb` 세션이 잡고 있습니다. 종료 후 메시지를 보내거나, 여기서 종료하세요 — 다른 방은 그대로 씁니다.",
+    localStashed:
+      "📥 로컬 `ctb` 세션이 이 방에서 작업 중이라 메시지를 보관했어요 — 세션의 다음 턴에 전달됩니다. " +
+      "세션이 확인하지 못하고 끝나면 제가 이어서 여기서 답할게요. 다른 방은 그대로 씁니다.",
     localKillBtn: "💻 로컬 세션 종료",
     localActive: (pid, mins, where) =>
       `💻 로컬 \`ctb\` 세션이 ${where ? `**${where}** 방에서 ` : ""}실행 중입니다 ` +
@@ -934,7 +940,7 @@ const STR = {
       `⏰ "${label}" 을 건너뛰었습니다 — 앞선 예약 작업이 아직 돌고 있었습니다. 다음 예정 시각에 다시 실행합니다.`,
     scheduledSkippedLocal: (label, pid, mins, where) =>
       `⏰ "${label}" 을 건너뛰었습니다 — 로컬 \`ctb\` 세션이 열려 있습니다(pid ${pid}, ${mins}분${where ? `, ${where}` : ""}). ` +
-      `세션이 떠 있는 동안 예약 작업은 돌지 않습니다 — 종료하면 다음 실행부터 풀립니다.`,
+      `세션이 떠 있는 동안 예약 작업은 돌지 않습니다 — 세션이 끝나면 한 번 이어서 실행합니다.`,
     extractFail: "추출 실패",
     extractNoUnderstand: "일정을 이해하지 못했어요. 다르게 표현해 보세요.",
     extractBadCron: (cron) => `cron 해석 실패: ${cron}`,
@@ -1652,14 +1658,15 @@ async function sweepLocalNotices() {
 }
 // 잡고 있다는 안내를 보낸다. 같은 방에 쌓지 않는다 — 잡힌 동안 말을 여러 번 걸면 같은 안내와
 // 버튼이 줄줄이 붙었다. 새로 보내기 전에 그 방의 이전 것을 지운다.
-async function sendLocalBusy(chatId, l) {
+// key 는 문구만 바꾼다 — 보관했다는 안내(localStashed)도 같은 자리에 한 장만 남는다.
+async function sendLocalBusy(chatId, l, key = "localBusy") {
   const room = String(chatId);
   const old = localNotices().filter((n) => n.room === room && n.kind === "busy");
   if (old.length) {
     state.localNotices = localNotices().filter((n) => !old.includes(n));
     for (const n of old) retireLocalNotice(n).catch(() => {});
   }
-  const id = await send(chatId, t(l, "localBusy"), { replyMarkup: localKillMarkup(l) });
+  const id = await send(chatId, t(l, key), { replyMarkup: localKillMarkup(l) });
   trackLocalNotice(chatId, id, "busy");
 }
 // 로컬 세션 강제 종료 — 밖에 나와 있는데 데스크탑에 ctb 를 켜둔 채였을 때 텔레그램에서 끝낸다.
@@ -1686,6 +1693,167 @@ async function killLocalSession() {
     await new Promise((r) => setTimeout(r, 250));
   }
   return { ok: false, pid: info.pid };
+}
+
+// ── 로컬 세션이 잡은 방의 보관함 ──────────────────────────────────────────
+// 로컬 `ctb` 가 방을 잡고 있는 동안 텔레그램으로 온 말은 "작업 중" 안내만 받고 **어디에도 남지
+// 않았다**(2026-11-23, 큐브 봇) — 터미널 세션은 그 말을 볼 길이 없고, 세션이 끝나도 봇은 이어서
+// 처리하지 않았다. 보낸 사람은 답이 올 줄 알고 기다리는데 말 자체가 증발한 셈이다.
+//
+// 그래서 방마다 줄 단위 파일(JSONL)에 쌓는다. state.json 이 아니라 따로 두는 이유는 **두 프로세스가
+// 쓰기 때문이다** — 봇은 쌓고, ctb 는 읽어 가며 비운다. state.json 은 봇이 메모리 사본을 통째로
+// 덮어쓰니 ctb 가 손대면 지워진다. 비우는 쪽은 파일을 **이름째 옮겨서(rename) 가져간다** — rename 은
+// 원자적이라, 가져가는 순간 봇이 덧붙인 줄은 새 파일로 가고 어느 쪽에서도 사라지지 않는다.
+// 이 형식(파일 이름·한 줄 모양·가져가는 법)은 ctb.mjs 의 `ctb inbox` 와 짝이다 — 고치면 같이 고친다.
+//
+// 가져가는 길은 둘이다.
+// - 로컬 세션이 읽는다: Claude 는 ctb 가 붙인 UserPromptSubmit 훅이 **다음 턴 앞에** 끼워 넣고,
+//   Codex 는 `ctb inbox` 로 본다. 읽은 건 파일에서 빠진다(읽음 처리).
+// - 세션이 끝나도 남아 있으면 봇이 **한 턴으로 묶어** 그 방에서 이어 처리한다.
+// 본문은 이 머신 밖으로 나가지 않는다 — 봇 폴더의 파일과, 그 방의 provider 세션에만 들어간다.
+const LOCAL_INBOX_DIR = join(BOT_DIR, "local-inbox");
+const LOCAL_INBOX_POLL_MS = 15_000;
+const CRON_DEFER_MAX_AGE = 24 * 60 * 60_000; // 하루 넘게 밀린 예약 회차는 이어서 돌리지 않는다 — 이미 낡았다
+const inboxFile = (room) => join(LOCAL_INBOX_DIR, `${String(room).replace(/[^0-9A-Za-z_-]/g, "_")}.jsonl`);
+let localInboxTimer, localInboxSweeping = false;
+
+function readInboxFile(path) {
+  let raw = "";
+  try { raw = readFileSync(path, "utf8"); } catch { return []; }
+  return raw.split("\n").filter(Boolean).flatMap((line) => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  });
+}
+// 가져가기 — 옮긴 다음에 읽고 지운다. 옮기기에 실패하면(이미 누가 가져갔다) 빈손이다.
+function takeInboxFile(path) {
+  const claimed = `${path}.${process.pid}.${Date.now()}.taking`;
+  try { renameSync(path, claimed); } catch { return []; }
+  const entries = readInboxFile(claimed);
+  try { unlinkSync(claimed); } catch {}
+  return entries;
+}
+function appendInbox(room, entry) {
+  mkdirSync(LOCAL_INBOX_DIR, { recursive: true, mode: 0o700 });
+  appendFileSync(inboxFile(room), JSON.stringify({ room: String(room), at: Date.now(), ...entry }) + "\n", { mode: 0o600 });
+  armLocalInbox();
+}
+
+// 로컬 세션이 쥔 방으로 온 말을 보관한다. 첨부는 **지금** 받아 둔다 — 세션이 읽을 때 경로가 있어야
+// 하고, 나중에 받으려 하면 그 사이 file_id 가 낡을 수도 있다. 남길 게 하나도 없으면(첨부만 왔는데
+// 받기 실패) 보관하지 않고 실패만 알린다 — 빈 항목은 읽는 쪽에 "빈 메시지" 를 남길 뿐이다.
+async function stashForLocal(chatId, msg, l) {
+  const text = (msg.text || msg.caption || "").trim();
+  const atts = msg._mediaGroup?.length
+    ? msg._mediaGroup.map((item) => (typeof item === "string" ? { fileId: item, name: null } : item))
+    : [pickAttachment(msg)].filter(Boolean);
+  const files = [];
+  let failed = 0;
+  for (const att of atts) {
+    try {
+      const { dest, name } = await downloadAttachment(att);
+      files.push({ path: dest, name });
+    } catch (e) {
+      failed++;
+      await send(chatId, t(l, "attachFail", e.message));
+    }
+  }
+  if (!text && !files.length) return;
+  // 그룹 발신자는 from 에 따로 적으니 meta 에서는 뺀다(_merged 가 [From:] 을 생략시킨다).
+  const meta = buildMsgMeta({ ...msg, _merged: true });
+  appendInbox(chatId, {
+    kind: "message",
+    id: msg.message_id,
+    sentAt: msg.date ? msg.date * 1000 : undefined,
+    from: (msg._relay ? `relay ${msg._relay}` : formatSender(msg.from)) || undefined,
+    lang: l,
+    text,
+    meta: meta || undefined,
+    files: files.length ? files : undefined,
+    failed: failed || undefined,
+  });
+  await sendLocalBusy(chatId, l, "localStashed");
+}
+
+// 보관 항목을 사람이 읽는 블록으로. 받는 쪽은 provider 세션이라 영어 머리말로 통일한다.
+// ctb.mjs 의 formatInbox 와 같은 모양이다 — 터미널에서 본 것과 봇이 이어받은 것이 같아야 한다.
+function formatInbox(entries) {
+  return entries.map((e, i) => {
+    const when = new Date(e.sentAt || e.at).toLocaleString("sv-SE").slice(0, 16);
+    if (e.kind === "cron")
+      return `${i + 1}. ${when} · scheduled task "${e.label}" was skipped because this session holds the lock`
+        + " — the bot runs it once the session ends.";
+    const head = `${i + 1}. ${when}${e.from ? ` · ${e.from}` : ""}${e.id ? ` · message_id ${e.id}` : ""}`;
+    const body = [e.meta, e.text].filter(Boolean).join("\n");
+    const files = (e.files || []).map((f) => `[Attachment] Absolute path: ${f.path} (filename: ${f.name})`);
+    if (e.failed) files.push(`[Attachment] ${e.failed} file(s) failed to download — not available.`);
+    return [head, ...[body, ...files].filter(Boolean).map((s) => s.replace(/^/gm, "   "))].join("\n");
+  }).join("\n");
+}
+
+// 세션이 끝났는데 안 읽힌 채 남은 말 — 봇이 그 방에서 한 턴으로 이어 받는다. 합성 메시지는
+// runDispatch 와 같은 모양이고 `_router` 를 달아 접수처에 다시 걸리지 않게 한다(이미 그 방에 온 말이다).
+async function handBackInbox(room, entries) {
+  const msgs = entries.filter((e) => e.kind === "message");
+  if (!msgs.length) return;
+  const target = tgTarget(room);
+  const text = `[${msgs.length} Telegram message(s) arrived in this room while a local terminal session held it.`
+    + " The terminal session never read them and the senders have not had an answer — reply to them now, oldest first.]\n\n"
+    + formatInbox(msgs);
+  const msg = { chat: { id: target.chat_id }, text, _drained: true, _router: true, _inbox: true };
+  if (target.message_thread_id !== undefined) {
+    msg.is_topic_message = true;
+    msg.message_thread_id = target.message_thread_id;
+  }
+  await handle(msg);
+}
+
+// 예약 작업이 로컬 세션 때문에 건너뛰어졌으면 적어 두고, 락이 풀리면 **한 번** 이어서 돌린다.
+// 같은 작업이 그 사이 여러 번 건너뛰어져도 한 번이다 — 밀린 회차를 다 돌리는 건 도배일 뿐이다.
+// 락을 쥔 방의 보관함에도 한 줄 남긴다 — 터미널 세션이 "지금 예약 작업이 막혀 있다" 를 알게.
+const cronKeyOf = (job) => `${job.cron}|${job.label || ""}|${String(job.prompt).slice(0, 40)}`;
+function deferCron(job, lock) {
+  if (!Array.isArray(state.cronDeferred)) state.cronDeferred = [];
+  const key = cronKeyOf(job);
+  if (state.cronDeferred.some((d) => d.key === key)) return;
+  state.cronDeferred.push({ key, at: Date.now() });
+  saveState(state);
+  if (lock?.room) appendInbox(lock.room, { kind: "cron", label: job.label || job.cron });
+  armLocalInbox();
+}
+
+function armLocalInbox() {
+  if (localInboxTimer) return;
+  localInboxTimer = setInterval(() => sweepLocalInbox().catch(() => {}), LOCAL_INBOX_POLL_MS);
+  localInboxTimer.unref?.();
+}
+// 이어 처리는 한 턴을 통째로 기다린다 — 그 사이 다음 틱이 겹쳐 들어오지 않게 막는다.
+async function sweepLocalInbox() {
+  if (localInboxSweeping) return;
+  localInboxSweeping = true;
+  try { await sweepLocalInboxOnce(); } finally { localInboxSweeping = false; }
+}
+async function sweepLocalInboxOnce() {
+  let names = [];
+  try { names = readdirSync(LOCAL_INBOX_DIR).filter((n) => n.endsWith(".jsonl")); } catch {}
+  let pending = 0;
+  for (const name of names) {
+    const path = join(LOCAL_INBOX_DIR, name);
+    const room = readInboxFile(path)[0]?.room;
+    if (room && checkLocalLock(room)) { pending++; continue; } // 아직 잡혀 있다 — 세션이 읽을 몫이다
+    const entries = takeInboxFile(path);
+    if (room && entries.length) await handBackInbox(room, entries).catch((e) => console.error("Inbox handback:", e.message));
+  }
+  const deferred = Array.isArray(state.cronDeferred) ? state.cronDeferred : [];
+  if (deferred.length && !readLocalLock()) {
+    state.cronDeferred = undefined;
+    saveState(state);
+    for (const d of deferred) {
+      if (Date.now() - d.at > CRON_DEFER_MAX_AGE) continue;
+      const job = schedule.find((j) => cronKeyOf(j) === d.key); // /cron rm 으로 지운 작업은 여기서 빠진다
+      if (job) await runScheduled(job);
+    }
+  } else if (deferred.length) pending++;
+  if (!pending && localInboxTimer) { clearInterval(localInboxTimer); localInboxTimer = undefined; }
 }
 
 // ── npm 최신 버전 확인 ────────────────────────────────────────────────────
@@ -3451,6 +3619,9 @@ async function runScheduled(job) {
   const lock = readLocalLock();
   if (r.busy || lock) {
     console.warn(`Skipped scheduled job (busy): ${job.cron} — ${String(job.prompt).slice(0, 40)}`);
+    // 로컬 세션 때문이면 적어 두었다가 락이 풀리면 한 번 이어서 돌린다(sweepLocalInbox).
+    // 앞선 예약 작업 때문이면 그대로 건너뛴다 — 다음 회차가 곧 온다.
+    if (lock) deferCron(job, lock);
     await notifySkipped(job, lock);
     return;
   }
@@ -5719,7 +5890,10 @@ async function handle(msg) {
     return;
   }
   if (checkLocalLock(chatId)) {
-    await sendLocalBusy(chatId, l);
+    // 터미널이 답을 기다리는 요청(ctb send)은 보관하지 않는다 — 보관하면 그 터미널은 매달린다.
+    // (ctb send 는 자기가 쥔 방으로는 애초에 안 보낸다. 옛 lock 은 방이 없어 걸릴 수 있다.)
+    if (msg._dispatch) await sendLocalBusy(chatId, l);
+    else await stashForLocal(chatId, msg, l);
     return;
   }
   // 여기까지 왔다는 건 지금 당장 실행될 프롬프트라는 뜻이다 — 명령어는 위에서 전부 처리돼 이미
@@ -6061,6 +6235,9 @@ async function main() {
   // 재시작 전에 보낸 로컬 세션 안내가 남아 있으면 이어서 치운다 — 세션이 그 사이 끝났을 수 있다.
   sweepLocalNotices().catch(() => {});
   armLocalNoticeSweep();
+  // 보관함도 — 재시작 사이에 세션이 끝났으면 남은 말을 지금 이어 받는다. 남은 게 없으면 타이머는
+  // 첫 바퀴에 스스로 멈춘다.
+  armLocalInbox();
   setInterval(() => checkCredentials().catch(() => {}), CRED_CHECK_MS);
   const sweptScratch = sweepCodexScratch();
   if (sweptScratch) console.log(`Removed ${sweptScratch} stale codex scratch file(s)`);

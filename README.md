@@ -344,6 +344,15 @@ Core commands:
 > deletes the "this room is held" notice once the room is free. Talking to a held room several times
 > still leaves just one notice. The `/local` status reply and skipped-job notices are kept as a record of
 > what happened — **only their end button is removed.**
+>
+> **Messages sent to a held room are kept, not dropped.** The bot saves each one — text, sender, time,
+> `message_id`, attachments (downloaded right away) — to `.claude-bot/local-inbox/<room>.jsonl` and replies
+> "📥 kept your message". A local **Claude** session started with `ctb` gets them automatically in front
+> of your **next prompt** (via a `UserPromptSubmit` hook `ctb` attaches with `--settings`; you'll see
+> "📥 Telegram inbox: N item(s)…" in the terminal), and that marks them read. With Codex, or any time,
+> run `ctb inbox` (`--chat <room>` for one room, `--peek` to look without marking read). Whatever is
+> still unread when the session ends, the bot picks up within 15 seconds and answers in that room as
+> one turn. Message bodies never leave this machine — they stay in that file and the room's own session.
 
 > **`/restart`** runs `node --check` on `bot.mjs` first and **aborts the restart if it has a syntax
 > error** (so a bad edit can't crash-loop the bot), then exits — relying on a process supervisor
@@ -504,7 +513,8 @@ approval step** (the room is told it came from a terminal), and a failure is rep
 and on stderr. Without `--chat` it goes to `$CTB_CHAT_ID` — agents running in a bot room and `ctb`
 terminal sessions both get their own room key in that variable.
 
-`ctb rooms` lists the room keys; `ctb send --help` lists every option. `ctb` picks its config from the
+`ctb rooms` lists the room keys; `ctb send --help` lists every option. `ctb inbox` shows Telegram
+messages the bot kept while a local session held their room (see `/local` above for how it works). `ctb` picks its config from the
 **directory you run it in** — `$BOT_CONFIG`, then `mybot.json` / `config.json` in the current
 directory, then the package directory — so from another project, run it in the bot's config folder
 or pass the config path as the first argument. An unknown subcommand (`ctb roomz`) is refused rather
@@ -729,7 +739,10 @@ checks, reminders. Each entry runs the prompt and sends the result to `allowedCh
   interactive conversation context (`state.json` stays yours). They run in their own slot, so
   they don't wait on your rooms (and your rooms don't wait on them) — but they serialize against
   each other, so a job is **skipped** if another scheduled job is still running when it fires.
-  A local `ctb` session skips them too: scheduled jobs don't run while one holds the lock.
+  A local `ctb` session skips them too: scheduled jobs don't run while one holds the lock — but
+  those runs are **deferred, not lost**: once the session ends the bot runs each skipped job once
+  (however many times it was skipped; runs older than a day are dropped), and the session holding
+  the lock sees "scheduled task … was skipped" in its Telegram inbox.
 - **A skipped run says so.** Either way the bot posts one line to the room the job would have
   reported to — with a button to end the local session when that's the cause. It used to be logged
   only, so a missed run was invisible unless you read the log. Repeats are capped at one notice per
