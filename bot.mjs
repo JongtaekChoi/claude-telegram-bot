@@ -2580,9 +2580,13 @@ function outboxInstruction(chatId) {
 // 실으면 매 턴 토큰을 먹으니 env 로 넘긴다. 방이 없는 경로(예약 작업)엔 넣지 않고, 그 경우 감시자가
 // allowedIds[0] 로 폴백한다. 작업 감시가 꺼져 있어도 넣는다 — `ctb send --file` 이 이 값을 기본 방으로
 // 쓴다(자기 방에 파일을 올릴 때 방 번호를 얻을 다른 길이 없다).
+// BOT_CONFIG: 에이전트가 세션 안에서 ctb 를 돌릴 때 어느 봇인지 cwd 로 추측하지 않게 한다.
+// 명시하지 않으면 process.env 에 실려 온 낡은 값이 argv 로 띄운 이 봇의 설정을 덮어쓸 수 있다.
+// 터미널 경로(ctb.mjs 의 spawn)와 같은 값을 넣어 두 입구가 똑같이 동작하게 한다.
 const jobEnv = (chatId) => ({
   ...process.env,
   ...(cfg.env || {}),
+  BOT_CONFIG: resolve(CONFIG_PATH),
   ...(chatId ? { CTB_CHAT_ID: String(chatId) } : {}),
 });
 

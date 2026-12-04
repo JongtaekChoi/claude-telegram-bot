@@ -771,9 +771,14 @@ async function main() {
   if (unreadAtStart) process.stderr.write(inboxStartNote(provider, unreadAtStart, !!hookArgs.length));
   // CTB_CHAT_ID: 여기서 띄운 백그라운드 작업(.ctb-jobs)이 끝났을 때 봇이 어느 방으로 알릴지.
   // 텔레그램 경로(bot.mjs 의 jobEnv)와 같은 값을 넣어 두 입구가 똑같이 동작하게 한다.
+  // BOT_CONFIG: 이 세션 안에서 돈 ctb 가 어느 봇인지 cwd 로 다시 추측하지 않게 한다.
+  // 추측하면 프로젝트 하위 폴더에서 치는 순간 설치 폴더의 config(= 다른 봇)로 조용히 떨어지고,
+  // chat id 는 봇을 가리지 않으므로 전송이 성공했다고 찍힌 채 다른 봇의 방으로 들어간다.
+  // 띄운 쪽은 자기가 어느 봇인지 이미 아니까 물려주는 게 맞다. 방(CTB_CHAT_ID)과 짝이다.
+  // 일부러 다른 봇에 보낼 때는 config 를 인자로 주면 된다 — resolveConfig 가 인자를 먼저 본다.
   const child = spawn(bin, finalArgs, {
     cwd: projectDir,
-    env: { ...process.env, ...(cfg.env || {}), ...(primaryChatId ? { CTB_CHAT_ID: primaryChatId } : {}) },
+    env: { ...process.env, ...(cfg.env || {}), BOT_CONFIG: resolve(configPath), ...(primaryChatId ? { CTB_CHAT_ID: primaryChatId } : {}) },
     stdio: "inherit",
   });
   child.on("close", async (code) => {
