@@ -69,13 +69,6 @@
       `security unlock-keychain ~/Library/Keychains/login.keychain-db` ② `claude setup-token` →
       `CLAUDE_CODE_OAUTH_TOKEN`. 재로그인 안내는 맥 앞 터미널용으로 남긴다. 영/한 두 벌, README 의
       인증 문제 해결 절도 같이.
-- [ ] **리프레시 토큰 수명 상한을 미리 알린다** — 리프레시 토큰에도 상한(약 30일)이 있어 닿으면
-      `this login reached its time limit and cannot be renewed` 로 **실패한 뒤에야** 안다
-      (2026-11-10, 봇 넷이 같이 `expired (keychain)`). `credExpired` 는 이미 지난 시점만 보므로
-      `refreshTokenExpiresAt` 이 며칠(3일?) 안이면 먼저 알린다 — 하루 한 번, 재로그인 방법과 함께.
-      재로그인 뒤 다른 봇이 옛 판독으로 늦게 보낸 경보(Molt)도 같이 본다: 보내기 직전 한 번 더 읽기.
-      대안으로 봇 config `env` 에 `setup-token`(1년) — 에러가 권하는 방식이지만 config 넷에 평문이고
-      scope 가 `user:inference` 뿐이라 봇이 쓰는 기능 중 `user:profile` 필요한 게 없는지 먼저 확인.
 - [ ] **포럼 "모두" 뷰에 작업중 표시** — 토픽 하나가 돌고 있어도 "모두" 화면에서는 아무 표시가
       없어서, 봇이 일하는 중인지 죽었는지 구분이 안 된다. 메커니즘은 이미 관찰돼 있다 —
       `sendChatAction` 에 스레드를 **안** 적으면 "모두" 뷰에만 뜬다(bot.mjs:1468 주석). 함정으로
@@ -109,6 +102,10 @@
 ## 검증 빚
 
 구현·커밋됐지만 실봇으로 확인하지 않은 것.
+
+- [ ] **`credExpiring` (0.8.0)** — 지금 로그인의 상한이 **2027-01-05 무렵**이라 01-02 쯤부터 실제로 온다.
+  볼 것: 오너 DM 에 남은 일수가 맞게 찍히는지, 다음 날 한 번 더 오는지, 재로그인 뒤 멈추는지.
+  봇 넷이 각자 보내므로 하루 네 통이 오는데, 그게 소음이면 한 봇만 보내게 묶는다.
 
 
 2026-09-09 에 남은 항목의 **로직은 하네스로 덮었다** (`/allow` 38건 · 포럼 접수처 38건 ·
@@ -161,6 +158,10 @@
 
 
 지금 필요하진 않지만 잊지 않으려고 적어둔다.
+
+- [ ] **봇을 `setup-token`(1년) 으로 돌리기** — 매달 재로그인을 없앤다. 봇 config `env` 에
+      `CLAUDE_CODE_OAUTH_TOKEN`. 다만 config 넷에 평문이고 scope 가 `user:inference` 뿐이라, 봇이 쓰는
+      기능 중 `user:profile` 이 필요한 게 없는지 먼저 확인한다(Remote Control 은 필요하다 — 2026-10-23).
 
 - [ ] **누적 비용 추적 `/cost`** — `runClaude` 가 이미 `res.cost` 를 준다. state 스키마만 늘리면 된다.
 - [ ] **Claude 가 만든 파일 전송 — 이미지 아닌 것** — 이미지는 `.ctb-outbox` + `[[ctb-image: …]]`

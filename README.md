@@ -1014,6 +1014,12 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.claudebot.example.pl
   login rotates the refresh token and leaves the keychain copy stale. The bot detects this state too.
   The bot checks for this at startup and every 6 hours, and DMs the owner — so you should hear about
   it before a room does.
+- **"The Claude login stops renewing within N day(s)"** → the refresh token has a hard lifetime (about
+  30 days); past it the bot fails with *"this login reached its time limit and cannot be renewed"* and
+  will not recover by itself. The bot warns 3 days ahead and repeats once a day. Log in again before
+  then: `claude auth login` at the Mac, or over SSH (where the keychain is locked)
+  `security unlock-keychain ~/Library/Keychains/login.keychain-db` then
+  `env -u CLAUDE_CODE_OAUTH_TOKEN claude auth login`. The reminders stop once the new login lands.
 - **Mac is asleep → polling stops** → disable sleep in System Settings > Battery/Power.
 - **Repeated "polling error" (ETIMEDOUT)** → some networks block IPv6, so Node's fetch times out
   against api.telegram.org (which has an IPv6 address). `bot.mjs` already works around this by

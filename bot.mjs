@@ -768,6 +768,14 @@ const STR = {
       `🔑 **The Claude login cannot renew itself** (${store}). The refresh token is gone or expired, so this\n` +
       "will not come back on its own — requests will start failing with an auth error.\n" +
       "Log in again with `claude` in a terminal, then restart the bot.",
+    credExpiring: (days, store) =>
+      `🔑 **The Claude login stops renewing within ${days} day(s)** (${store}). The refresh token has a hard ` +
+      "lifetime (about 30 days) — past it, every request fails with an auth error and it will not come back " +
+      "on its own. Log in again before then:\n" +
+      "• At the Mac: `claude auth login`\n" +
+      "• Over SSH (the keychain is locked there): `security unlock-keychain ~/Library/Keychains/login.keychain-db`, " +
+      "then `env -u CLAUDE_CODE_OAUTH_TOKEN claude auth login`\n" +
+      "This reminder repeats once a day until the new login lands.",
     credKeychainOnly:
       "🔑 **The terminal is signed out — the bot is fine.** The token now lives only in the keychain; " +
       "`~/.claude/.credentials.json` is gone.\nThe bot reads the **keychain**, so it keeps working. " +
@@ -1226,6 +1234,13 @@ const STR = {
       `🔑 **Claude 로그인을 스스로 갱신할 수 없습니다** (${store}). 리프레시 토큰이 없거나 만료돼서\n` +
       "저절로 돌아오지 않습니다 — 곧 모든 요청이 인증 오류로 실패합니다.\n" +
       "터미널에서 `claude` 로 다시 로그인한 뒤 봇을 재시작해주세요.",
+    credExpiring: (days, store) =>
+      `🔑 **Claude 로그인이 ${days}일 안에 갱신을 멈춥니다** (${store}). 리프레시 토큰에는 수명 상한(약 30일)이 ` +
+      "있어서, 그 뒤로는 모든 요청이 인증 오류로 실패하고 저절로 돌아오지 않습니다. 그 전에 다시 로그인하세요:\n" +
+      "• 맥 앞에서: `claude auth login`\n" +
+      "• SSH 에서(키체인이 잠겨 있다): `security unlock-keychain ~/Library/Keychains/login.keychain-db` 다음 " +
+      "`env -u CLAUDE_CODE_OAUTH_TOKEN claude auth login`\n" +
+      "새 로그인이 들어올 때까지 하루 한 번 다시 알립니다.",
     credKeychainOnly:
       "🔑 **터미널이 로그아웃 상태입니다 — 봇은 정상입니다.** 토큰이 키체인에만 있고 " +
       "`~/.claude/.credentials.json` 은 없습니다.\n봇은 **키체인**을 읽으므로 계속 잘 돕니다. " +
@@ -3016,6 +3031,7 @@ function readCredKeychain() {
   } catch { return { unreadable: true }; }
 }
 // 이 프로세스가 실제로 쓰게 될 쪽을 기준으로 판정한다 — 키체인이 읽히면 키체인이다.
+const CRED_EXPIRING_MS = 3 * 86_400_000; // 이만큼 남으면 미리 알린다 — 주말을 끼어도 한 번은 보게
 const renewable = (o) => !!o?.refreshToken
   && (o.refreshTokenExpiresAt === undefined || Number(o.refreshTokenExpiresAt) > Date.now());
 function credStatus() {
@@ -3033,6 +3049,13 @@ function credStatus() {
   // (2026-09-10 06:06 에 알리고 그 뒤 스스로 갱신됐다). 되살릴 수 없을 때만 말한다.
   // refreshTokenExpiresAt 이 없는 옛 형식은 갱신 가능한 것으로 본다 — 모르면 조용한 쪽이 맞다.
   if (!renewable(live)) return { why: "expired", store: kc.oauth ? "keychain" : "file" };
+  // **리프레시 토큰에도 수명 상한이 있다**(약 30일). 닿으면 `this login reached its time limit and
+  // cannot be renewed` 로 실패하는데, 위 판정은 지난 뒤에야 잡아서 알림이 실패와 같이 왔다
+  // (2026-11-10 봇 넷, 12-08 다시 — 둘 다 알림을 받았을 땐 이미 늦었다). 며칠 앞서 말한다.
+  const left = Number(live.refreshTokenExpiresAt) - Date.now();
+  if (left < CRED_EXPIRING_MS) {
+    return { why: "expiring", store: kc.oauth ? "keychain" : "file", days: Math.max(1, Math.ceil(left / 86_400_000)) };
+  }
   // 키체인에만 있으면 봇은 멀쩡하고 **터미널만** 로그아웃 상태다 — 터미널은 키체인에 접근
   // 못 해 파일로만 폴백하는데 그 파일이 없다. 예전엔 이 상태를 정상으로 봐서 조용했고,
   // 그래서 "봇은 되는데 왜 로컬은 로그인이 안 되지"를 사람이 직접 캐야 했다(2026-09-09).
@@ -3060,7 +3083,7 @@ async function checkCredentials() {
   const usesClaude = currentProvider() === "claude"
     || Object.values(state.sessions || {}).some((b) => b?.provider === "claude");
   if (!allowedIds.length || !usesClaude) return;
-  const { why, store } = credStatus();
+  const { why, store, days } = credStatus();
   if (why !== credSeen) {
     // 처음 보는 판정 — 굳히지 말고 한 번 더 확인한다.
     credSeen = why;
@@ -3069,7 +3092,8 @@ async function checkCredentials() {
     credConfirmTimer.unref?.();
     return;
   }
-  if (why === credWarned) return;
+  // expiring 은 같은 상태라도 하루 한 번 다시 알린다 — 한 번 놓치면 그대로 만료로 간다.
+  if (why === credWarned && why !== "expiring") return;
   credWarned = why;
   if (!why) return;
   console.error(`Claude credentials: ${why}${store ? ` (${store})` : ""}`);
@@ -3085,10 +3109,12 @@ async function checkCredentials() {
   // 확신할 수 없다.)
   if (why === "split") return;
   const lastAt = credNoticedAt.get(why); // 없음 = 아직 한 번도 안 알림 (0 과 구별한다)
-  if (why === "keychainOnly" && lastAt !== undefined && Date.now() - lastAt < CRED_NOTICE_GAP) return;
+  if ((why === "keychainOnly" || why === "expiring")
+      && lastAt !== undefined && Date.now() - lastAt < CRED_NOTICE_GAP) return;
   credNoticedAt.set(why, Date.now());
   const msg = why === "none" ? t(BOT_LANG, "credNone")
     : why === "keychainOnly" ? t(BOT_LANG, "credKeychainOnly")
+    : why === "expiring" ? t(BOT_LANG, "credExpiring", days, store)
     : t(BOT_LANG, "credExpired", store);
   await send(allowedIds[0], msg).catch(() => {});
 }

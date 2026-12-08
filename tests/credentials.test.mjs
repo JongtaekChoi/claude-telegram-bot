@@ -22,7 +22,7 @@ const cred = (tok, exp, { dead = false, noRefreshExp = false } = {}) => JSON.str
 // unreadable 은 "항목은 있는데 값은 못 읽는다" — 잠긴 키체인에서 실제로 나는 상태다.
 function build({
   file = null, keychain = null, unreadable = false,
-  sessions = {}, provider = "claude", allowed = ["1"], platform = "darwin",
+  sessions = {}, provider = "claude", allowed = ["1"], platform = "darwin", clock = { t: NOW },
 } = {}) {
   const sent = [];
   const timers = [];
@@ -51,7 +51,7 @@ function build({
     { sessions },
     () => provider,
     { log() {}, warn() {}, error() {} },
-    { now: () => NOW },
+    { now: () => clock.t },
     (fn) => { timers.push(fn); return { unref() {} }; },
     () => {},
   );
@@ -288,6 +288,61 @@ ok("claudeAiOauth 없이 평면 객체도 읽는다",
   const b = build({ file: cred(1, NOW - 1, { dead: true }) });
   await b.checkCredentials(); await b.settle();
   ok("갱신 불가는 즉시 알린다", b.sent.length === 1 && b.sent[0].m === "credExpired(file)", JSON.stringify(b.sent));
+}
+
+// ── 리프레시 토큰 수명 상한을 미리 알린다 (2026-12-08) ──────────────────
+// 리프레시 토큰은 약 30일이면 끝난다. expired 는 지난 뒤에야 잡아서 알림이 실패와 같이 왔다
+// (11-10 봇 넷, 12-08 다시). 사흘 앞서 말하고, 새 로그인이 들어올 때까지 하루 한 번 반복한다.
+const withRefresh = (left, tok = 1) => JSON.stringify({ claudeAiOauth: {
+  accessToken: "tok" + tok, refreshToken: "r" + tok, expiresAt: NOW + 3600000, refreshTokenExpiresAt: NOW + left } });
+const H = 3600000, D = 24 * H;
+{
+  const st = build({ keychain: withRefresh(2 * D) }).credStatus();
+  ok("이틀 남음 → expiring", st.why === "expiring" && st.store === "keychain" && st.days === 2, JSON.stringify(st));
+}
+{
+  const st = build({ keychain: withRefresh(4 * D) }).credStatus();
+  ok("나흘 남음 → 아직 조용 (keychainOnly 만)", st.why === "keychainOnly", JSON.stringify(st));
+}
+{
+  const st = build({ file: withRefresh(4 * D) }).credStatus();
+  ok("나흘 남음, 파일 → 정상", st.why === null, JSON.stringify(st));
+}
+{
+  const st = build({ file: withRefresh(H) }).credStatus();
+  ok("한 시간 남음 → 1일로 반올림 (0일이라고 하지 않는다)", st.why === "expiring" && st.days === 1, JSON.stringify(st));
+}
+{
+  const st = build({ file: withRefresh(-1) }).credStatus();
+  ok("지났으면 expiring 이 아니라 expired", st.why === "expired", JSON.stringify(st));
+}
+{
+  const st = build({ keychain: withRefresh(2 * D) }).credStatus();
+  ok("★ expiring 이 keychainOnly 보다 먼저", st.why === "expiring", JSON.stringify(st));
+}
+{
+  const st = build({ file: cred(1, NOW - 1, { noRefreshExp: true }) }).credStatus();
+  ok("상한을 모르는 옛 형식 → expiring 아님", st.why === null, JSON.stringify(st));
+}
+{
+  const clock = { t: NOW };
+  const b = build({ keychain: withRefresh(2 * D), clock });
+  await b.checkCredentials(); await b.settle();
+  ok("expiring → 오너에게 1건, 남은 일수와 저장소", b.sent.length === 1 && b.sent[0].m === "credExpiring(2|keychain)", JSON.stringify(b.sent));
+  clock.t += 6 * H;
+  await b.checkCredentials(); await b.settle();
+  ok("expiring → 6시간 뒤 점검에선 조용", b.sent.length === 1, JSON.stringify(b.sent));
+  clock.t += 19 * H;
+  await b.checkCredentials(); await b.settle();
+  ok("★ expiring → 하루 지나면 다시 알린다 (같은 상태라도)", b.sent.length === 2, JSON.stringify(b.sent));
+}
+{
+  // 새로 로그인하면 상한이 30일 뒤로 밀린다 — 그때부터는 조용해야 한다
+  const b = build({ file: withRefresh(2 * D) });
+  await b.checkCredentials(); await b.settle();
+  const fresh = build({ file: withRefresh(30 * D, 2) });
+  await fresh.checkCredentials(); await fresh.settle();
+  ok("재로그인 뒤 → 조용", b.sent.length === 1 && fresh.sent.length === 0, JSON.stringify([b.sent, fresh.sent]));
 }
 
 report();
