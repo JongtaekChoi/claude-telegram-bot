@@ -488,6 +488,8 @@ terminal session behaves like the bot even right after `/new`, when there is no 
 to carry the persona. Telegram-only wording (reply brevity, image sending, model-upgrade hints) is
 left out, and Codex has no `--append-system-prompt`, so this applies to `provider: "claude"` only.
 
+Local `ctb` applies `codexSandbox` to both new and resumed Codex sessions (default: `workspace-write`). Explicit CLI sandbox options take precedence. Restart the local session to use a changed setting; this does not change an already-running session. Terminal output does not process `ctb-tell`, `ctb-image`, `ctb-video`, or `ctb-file` markers: use `ctb send`, and report a failed send as undelivered. These markers are handled only by the bot response path.
+
 **Handing the running bot a job — `ctb send`.** The commands above run Claude *in your terminal*;
 the bot knows nothing about it. `ctb send --chat <room> "<message>"` does the opposite: it hands the
 message to the **already-running bot** over a local unix socket, and the bot runs it in that room —
@@ -1056,5 +1058,3 @@ See [CHANGELOG.md](./CHANGELOG.md) for recent changes.
 ## License
 
 MIT © Jongtaek Choi
-
-Local `ctb` applies `codexSandbox` to both new and resumed Codex sessions (default: `workspace-write`). Explicit CLI sandbox options take precedence. Restart the local session to use a changed setting; this does not change an already-running session. Terminal output does not process `ctb-tell`, `ctb-image`, `ctb-video`, or `ctb-file` markers: use `ctb send`, and report a failed send as undelivered. These markers are handled only by the bot response path.
